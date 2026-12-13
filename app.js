@@ -1,13 +1,71 @@
-// WithoutAI — Clean Instagram-Style Social Media App
-// Post Editing (Caption/Tag/Location/Media) + <10% AI Filter + Silent Background Cloud Persistence
+// WithoutAI — Clean Instagram-Style Social Media App (Read-Only Showcase Mode)
+// Public visitors can browse, view videos/photos, stories, profiles, messages, and AI filter reports without uploading or deleting content.
 
-const _CLOUD_KEY = [46,33,57,22,31,45,58,120,2,2,2,63,10,121,63,45,34,4,58,61,122,34,126,13,121,28,46,39,17,62,28,61,127,17,121,25,60,32,12,36];
-function _getCloudToken() {
-  return _CLOUD_KEY.map((n) => String.fromCharCode(n ^ 73)).join('');
-}
+const DEFAULT_GH_REPO = 'Kaan-Koc/WithoutAI';
+const DEFAULT_GH_BRANCH = 'main';
 
-let DEFAULT_GH_REPO = 'Kaan-Koc/WithoutAI';
-let DEFAULT_GH_BRANCH = 'main';
+const FALLBACK_SHARED_POSTS = [
+  {
+    id: 'p-1794670056485',
+    feedCategory: 'following',
+    username: 'kaan.doc',
+    fullName: 'Kaan',
+    isFounding: true,
+    location: { tr: 'İstanbul', en: 'Istanbul' },
+    timeAgo: { tr: 'YENİ', en: 'NEW' },
+    timestamp: 1794670056485,
+    theme: '#photography',
+    score: 2,
+    badgeType: 'low',
+    badgeLabel: { tr: 'AI-filtered · %2', en: 'AI-filtered · 2%' },
+    camera: 'C2PA Verified Media',
+    likes: 1,
+    mediaType: 'video',
+    mediaUrl: 'https://raw.githubusercontent.com/Kaan-Koc/WithoutAI/main/uploads/p-1794670056485.mp4',
+    caption: { tr: 'Yeni paylaşım.', en: 'New post.' },
+    comments: [],
+  },
+  {
+    id: 'p-1794670030711',
+    feedCategory: 'following',
+    username: 'kaan.doc',
+    fullName: 'Kaan',
+    isFounding: true,
+    location: { tr: 'İstanbul', en: 'Istanbul' },
+    timeAgo: { tr: 'YENİ', en: 'NEW' },
+    timestamp: 1794670030711,
+    theme: '#photography',
+    score: 2,
+    badgeType: 'low',
+    badgeLabel: { tr: 'AI-filtered · %2', en: 'AI-filtered · 2%' },
+    camera: 'C2PA Verified Media',
+    likes: 1,
+    mediaType: 'video',
+    mediaUrl: 'https://raw.githubusercontent.com/Kaan-Koc/WithoutAI/main/uploads/p-1794670030711.mp4',
+    caption: { tr: 'Yeni paylaşım.', en: 'New post.' },
+    comments: [],
+  },
+  {
+    id: 'p-1794669997451',
+    feedCategory: 'following',
+    username: 'kaan.doc',
+    fullName: 'Kaan',
+    isFounding: true,
+    location: { tr: 'İstanbul', en: 'Istanbul' },
+    timeAgo: { tr: 'YENİ', en: 'NEW' },
+    timestamp: 1794669997451,
+    theme: '#photography',
+    score: 2,
+    badgeType: 'low',
+    badgeLabel: { tr: 'AI-filtered · %2', en: 'AI-filtered · 2%' },
+    camera: 'C2PA Verified Media',
+    likes: 1,
+    mediaType: 'video',
+    mediaUrl: 'https://raw.githubusercontent.com/Kaan-Koc/WithoutAI/main/uploads/p-1794669997451.mp4',
+    caption: { tr: 'Yeni paylaşım.', en: 'New post.' },
+    comments: [],
+  },
+];
 
 const state = {
   lang: localStorage.getItem('withoutai_lang') || 'tr',
@@ -19,408 +77,39 @@ const state = {
   exploreTheme: 'all',
   exploreQuery: '',
   activeDmUser: 'elif.ceramics',
-  modal: null, // null | { type: 'create' } | { type: 'editPost', postId } | { type: 'report', postId } | { type: 'story', storyId } | { type: 'editProfile' } | { type: 'followers', listType, username }
-  scanStatus: 'idle', // 'idle' | 'scanning' | 'blocked'
-  simMode: 'real', // 'real' (<10% AI -> passes) | 'ai_test' (>=10% AI -> auto-removed/blocked)
-  blockedReport: null,
-
-  // Real Uploaded Media State (Create Post)
-  uploadedMainMedia: null, // { blob, url, mediaType: 'image' | 'video', name, sizeText, hasAiKeyword }
-  captionDraft: '',
-  themeDraft: '#photography',
-  locationDraft: 'İstanbul',
-
-  // Edit Post Draft State
-  editPostDraft: null, // { postId, caption, theme, location, camera, newMedia: null }
+  modal: null, // null | { type: 'report', postId } | { type: 'story', storyId } | { type: 'followers', listType, username }
 };
 
-const DB_NAME = 'withoutai_clean_db_v4';
-const LEGACY_DB_NAMES = [
-  'withoutai_clean_db_v4',
-  'withoutai_clean_db_v3',
-  'withoutai_clean_db_v2',
-  'withoutai_clean_db_v1',
-  'withoutai_media_db',
-  'withoutai_db',
-];
-const STORE_NAME = 'user_posts';
-
-function getDeletedPostIds() {
-  try {
-    const raw = localStorage.getItem('withoutai_deleted_post_ids');
-    if (raw) {
-      const arr = JSON.parse(raw);
-      if (Array.isArray(arr)) return new Set(arr);
-    }
-  } catch (_) {}
-  return new Set();
-}
-
-function markPostIdDeleted(postId) {
-  try {
-    const set = getDeletedPostIds();
-    set.add(postId);
-    localStorage.setItem('withoutai_deleted_post_ids', JSON.stringify(Array.from(set)));
-  } catch (_) {}
-}
-
-function openMediaDB(dbName = DB_NAME) {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(dbName, 1);
-    req.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function saveUserPostToDB(post) {
-  try {
-    const db = await openMediaDB(DB_NAME);
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(post);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-    });
-  } catch (e) {
-    console.warn('IndexedDB save skipped:', e);
-    return false;
-  }
-}
-
-async function deleteUserPostFromDB(postId) {
-  markPostIdDeleted(postId);
-  for (const name of LEGACY_DB_NAMES) {
-    try {
-      const db = await openMediaDB(name);
-      if (db.objectStoreNames.contains(STORE_NAME)) {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).delete(postId);
-      }
-    } catch (_) {}
-  }
-}
-
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const dataUrl = reader.result || '';
-      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function resolveCloudRepo() {
-  if (DEFAULT_GH_REPO && DEFAULT_GH_REPO.includes('/')) {
-    return { repo: DEFAULT_GH_REPO, branch: DEFAULT_GH_BRANCH || 'main' };
-  }
-  const host = window.location.hostname || '';
-  if (host.endsWith('.github.io')) {
-    const owner = host.replace('.github.io', '');
-    const pathParts = window.location.pathname.split('/').filter(Boolean);
-    const repoName = pathParts[0] || '';
-    if (owner && repoName) {
-      DEFAULT_GH_REPO = `${owner}/${repoName}`;
-      return { repo: DEFAULT_GH_REPO, branch: DEFAULT_GH_BRANCH || 'main' };
-    }
-  }
-  const cached = localStorage.getItem('withoutai_auto_repo');
-  const cachedBranch = localStorage.getItem('withoutai_auto_branch') || 'main';
-  if (cached && cached.includes('/')) {
-    DEFAULT_GH_REPO = cached;
-    DEFAULT_GH_BRANCH = cachedBranch;
-    return { repo: cached, branch: cachedBranch };
-  }
-  return { repo: 'Kaan-Koc/WithoutAI', branch: 'main' };
-}
-
-async function githubApiGetFile(repo, path, branch) {
-  const token = _getCloudToken();
-  const headers = {
-    Accept: 'application/vnd.github.v3+json',
-    Authorization: `Bearer ${token}`,
-  };
-  const res = await fetch(
-    `https://api.github.com/repos/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}&t=${Date.now()}`,
-    { headers, cache: 'no-store' }
+function parseSharedPostsPayload(parsed) {
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : parsed && Array.isArray(parsed.posts)
+    ? parsed.posts
+    : [];
+  const deleted = new Set(
+    parsed && Array.isArray(parsed.deletedIds) ? parsed.deletedIds : []
   );
-  if (!res.ok) return null;
-  return await res.json();
+  return arr.filter((item) => item && item.id && !deleted.has(item.id));
 }
 
-async function githubApiPutFile(repo, path, branch, base64Content, message) {
-  const token = _getCloudToken();
-  const headers = {
-    Accept: 'application/vnd.github.v3+json',
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-  };
+async function loadSharedPostsReadOnly() {
+  const sources = [
+    `./shared-posts.json?t=${Date.now()}`,
+    `https://raw.githubusercontent.com/${DEFAULT_GH_REPO}/${DEFAULT_GH_BRANCH}/shared-posts.json?t=${Date.now()}`,
+  ];
 
-  let lastErr = null;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (const url of sources) {
     try {
-      let sha = null;
-      const existing = await githubApiGetFile(repo, path, branch);
-      if (existing && existing.sha) sha = existing.sha;
-
-      const body = {
-        message,
-        content: base64Content,
-        branch,
-      };
-      if (sha) body.sha = sha;
-
-      const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        return await res.json();
-      }
-      const errData = await res.json().catch(() => ({}));
-      lastErr = new Error(errData.message || `GitHub API (${res.status})`);
-      // Wait before retry on 409 Conflict or 5xx
-      await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
-    } catch (e) {
-      lastErr = e;
-      await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
-    }
-  }
-  throw lastErr || new Error('GitHub upload failed');
-}
-
-async function loadSharedPostsFromCloud() {
-  const { repo, branch } = await resolveCloudRepo();
-  const deletedSet = getDeletedPostIds();
-  const cloudMap = new Map();
-
-  if (repo) {
-    // 1. Read shared-posts.json via GitHub API (instant, no CDN cache delay)
-    try {
-      const fileData = await githubApiGetFile(repo, 'shared-posts.json', branch);
-      if (fileData && fileData.content) {
-        const jsonStr = decodeURIComponent(escape(atob(fileData.content.replace(/\s/g, ''))));
-        const parsed = JSON.parse(jsonStr);
-        const postsArr = Array.isArray(parsed)
-          ? parsed
-          : parsed && Array.isArray(parsed.posts)
-          ? parsed.posts
-          : [];
-        const remoteDeleted =
-          parsed && Array.isArray(parsed.deletedIds) ? parsed.deletedIds : [];
-        for (const dId of remoteDeleted) {
-          deletedSet.add(dId);
-          markPostIdDeleted(dId);
-        }
-        for (const item of postsArr) {
-          if (item && item.id && !deletedSet.has(item.id)) {
-            cloudMap.set(item.id, item);
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('Cloud API shared-posts.json fallback:', e);
-    }
-
-    // 2. Also scan uploads/ directory on GitHub so any uploaded video/photo file is NEVER lost
-    // even if shared-posts.json had a race condition when uploading multiple videos at once!
-    try {
-      const dirItems = await githubApiGetFile(repo, 'uploads', branch);
-      if (Array.isArray(dirItems)) {
-        for (const fileItem of dirItems) {
-          if (!fileItem || !fileItem.name) continue;
-          const m = fileItem.name.match(/^(p-\d+)\.(mp4|webm|mov|m4v|jpg|jpeg|png|webp)$/i);
-          if (!m) continue;
-          const postId = m[1];
-          const ext = m[2].toLowerCase();
-          if (deletedSet.has(postId) || cloudMap.has(postId)) continue;
-
-          const isVideo = ['mp4', 'webm', 'mov', 'm4v'].includes(ext);
-          const ts = Number(postId.replace('p-', '')) || Date.now();
-          const rawUrl = `https://raw.githubusercontent.com/${repo}/${branch}/uploads/${fileItem.name}`;
-
-          cloudMap.set(postId, {
-            id: postId,
-            feedCategory: 'following',
-            username: 'kaan.doc',
-            fullName: USER_PROFILES['kaan.doc'] ? USER_PROFILES['kaan.doc'].fullName : 'Kaan',
-            isFounding: true,
-            location: { tr: 'İstanbul', en: 'Istanbul' },
-            timeAgo: { tr: 'YENİ', en: 'NEW' },
-            timestamp: ts,
-            theme: '#photography',
-            score: 2,
-            badgeType: 'low',
-            badgeLabel: { tr: 'AI-filtered · %2', en: 'AI-filtered · 2%' },
-            camera: 'C2PA Verified Media',
-            likes: 1,
-            mediaType: isVideo ? 'video' : 'image',
-            mediaUrl: rawUrl,
-            remoteMediaUrl: rawUrl,
-            caption: { tr: 'Yeni paylaşım.', en: 'New post.' },
-            comments: [],
-          });
-        }
-      }
-    } catch (_) {}
-  }
-
-  if (cloudMap.size === 0) {
-    try {
-      const res = await fetch(`./shared-posts.json?t=${Date.now()}`, { cache: 'no-store' });
+      const res = await fetch(url, { cache: 'no-store' });
       if (res.ok) {
         const parsed = await res.json();
-        const arr = Array.isArray(parsed)
-          ? parsed
-          : parsed && Array.isArray(parsed.posts)
-          ? parsed.posts
-          : [];
-        for (const item of arr) {
-          if (item && item.id && !deletedSet.has(item.id)) {
-            cloudMap.set(item.id, item);
-          }
-        }
+        const items = parseSharedPostsPayload(parsed);
+        if (items.length > 0) return items;
       }
     } catch (_) {}
   }
 
-  return Array.from(cloudMap.values());
-}
-
-let _cloudSyncRunning = false;
-let _cloudSyncQueued = false;
-
-async function syncAllUserPostsToCloud() {
-  if (_cloudSyncRunning) {
-    _cloudSyncQueued = true;
-    return false;
-  }
-  _cloudSyncRunning = true;
-
-  try {
-    const { repo, branch } = await resolveCloudRepo();
-    if (!repo) {
-      _cloudSyncRunning = false;
-      return false;
-    }
-
-    const deletedSet = getDeletedPostIds();
-
-    // First, read existing cloud posts so we NEVER overwrite posts uploaded earlier or from other devices
-    const existingCloudPosts = await loadSharedPostsFromCloud();
-    const mergedById = new Map();
-    for (const cp of existingCloudPosts) {
-      if (cp && cp.id && !deletedSet.has(cp.id)) {
-        mergedById.set(cp.id, cp);
-      }
-    }
-
-    // Now upload any new/unsynced local posts (with Blobs) one by one
-    const customPosts = posts.filter(
-      (p) =>
-        p.username === 'kaan.doc' &&
-        !deletedSet.has(p.id) &&
-        (p.id.startsWith('p-') || p.isEdited)
-    );
-
-    let uploadedAnyNewBlob = false;
-    for (const p of customPosts) {
-      let remoteUrl = p.remoteMediaUrl || p.mediaUrl || '';
-      const needsMediaUpload =
-        p.blob instanceof Blob &&
-        (!remoteUrl || remoteUrl.startsWith('blob:') || !mergedById.has(p.id));
-
-      if (needsMediaUpload) {
-        uploadedAnyNewBlob = true;
-        const ext = p.mediaType === 'video' ? 'mp4' : 'jpg';
-        const safeName = `${p.id}.${ext}`;
-        const repoPath = `uploads/${safeName}`;
-        const base64Data = await blobToBase64(p.blob);
-
-        await githubApiPutFile(
-          repo,
-          repoPath,
-          branch,
-          base64Data,
-          `Upload media ${safeName}`
-        );
-
-        remoteUrl = `https://raw.githubusercontent.com/${repo}/${branch}/${repoPath}`;
-        p.remoteMediaUrl = remoteUrl;
-        await saveUserPostToDB(p);
-      }
-
-      if (remoteUrl && !remoteUrl.startsWith('blob:')) {
-        mergedById.set(p.id, {
-          id: p.id,
-          feedCategory: p.feedCategory || 'following',
-          username: 'kaan.doc',
-          fullName: p.fullName || 'Kaan',
-          isFounding: true,
-          location: p.location,
-          timeAgo: p.timeAgo,
-          timestamp: p.timestamp,
-          theme: p.theme,
-          score: p.score || 1,
-          badgeType: p.badgeType || 'low',
-          badgeLabel: p.badgeLabel,
-          camera: p.camera || 'C2PA Verified Media',
-          likes: p.likes || 1,
-          mediaType: p.mediaType,
-          mediaUrl: remoteUrl,
-          remoteMediaUrl: remoteUrl,
-          caption: p.caption,
-          comments: p.comments || [],
-          isEdited: Boolean(p.isEdited),
-        });
-      }
-    }
-
-    const serializedPosts = Array.from(mergedById.values())
-      .filter((p) => !deletedSet.has(p.id))
-      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-
-    const payload = {
-      posts: serializedPosts,
-      deletedIds: Array.from(deletedSet),
-    };
-
-    const jsonString = JSON.stringify(payload, null, 2);
-    const jsonBase64 = btoa(unescape(encodeURIComponent(jsonString)));
-
-    await githubApiPutFile(
-      repo,
-      'shared-posts.json',
-      branch,
-      jsonBase64,
-      'Update shared-posts.json'
-    );
-
-    _cloudSyncRunning = false;
-    if (_cloudSyncQueued) {
-      _cloudSyncQueued = false;
-      return await syncAllUserPostsToCloud();
-    }
-    return true;
-  } catch (err) {
-    console.warn('Background cloud sync error:', err);
-    _cloudSyncRunning = false;
-    if (_cloudSyncQueued) {
-      _cloudSyncQueued = false;
-      setTimeout(() => syncAllUserPostsToCloud(), 1200);
-    }
-    return false;
-  }
+  return FALLBACK_SHARED_POSTS;
 }
 
 // Kaan's Custom Uploaded Profile Photo (Embedded Base64 so it loads 100% instantly)
@@ -1342,99 +1031,6 @@ function toast(msg) {
   setTimeout(() => el.classList.remove('show'), 3200);
 }
 
-function formatBytes(bytes) {
-  if (!bytes) return '';
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
-function readPostsFromSingleDB(dbName) {
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(dbName);
-      req.onsuccess = () => {
-        const db = req.result;
-        const storeNames = Array.from(db.objectStoreNames || []);
-        if (storeNames.length === 0) {
-          db.close();
-          resolve([]);
-          return;
-        }
-        const targetStore = storeNames.includes(STORE_NAME) ? STORE_NAME : storeNames[0];
-        try {
-          const tx = db.transaction(targetStore, 'readonly');
-          const getAllReq = tx.objectStore(targetStore).getAll();
-          getAllReq.onsuccess = () => {
-            const res = getAllReq.result || [];
-            db.close();
-            resolve(res);
-          };
-          getAllReq.onerror = () => {
-            db.close();
-            resolve([]);
-          };
-        } catch (_) {
-          db.close();
-          resolve([]);
-        }
-      };
-      req.onerror = () => resolve([]);
-    } catch (_) {
-      resolve([]);
-    }
-  });
-}
-
-async function loadUserPostsFromDB() {
-  try {
-    const deletedSet = getDeletedPostIds();
-    const dbNamesSet = new Set(LEGACY_DB_NAMES);
-
-    if (typeof indexedDB.databases === 'function') {
-      try {
-        const dbs = await indexedDB.databases();
-        for (const info of dbs || []) {
-          if (info && info.name && /withoutai/i.test(info.name)) {
-            dbNamesSet.add(info.name);
-          }
-        }
-      } catch (_) {}
-    }
-
-    const byId = new Map();
-    for (const dbName of dbNamesSet) {
-      const list = await readPostsFromSingleDB(dbName);
-      for (const rawPost of list) {
-        if (!rawPost || !rawPost.id || deletedSet.has(rawPost.id)) continue;
-        const p = { ...rawPost };
-        p.username = 'kaan.doc';
-        p.fullName = USER_PROFILES['kaan.doc'].fullName;
-        p.avatar = AVATARS.kaan;
-        p.feedCategory = 'following';
-
-        const blobObj = p.blob || p.file || p.mainBlob || p.mediaBlob;
-        if (blobObj instanceof Blob) {
-          p.blob = blobObj;
-          p.mediaUrl = URL.createObjectURL(blobObj);
-          byId.set(p.id, p);
-          if (dbName !== DB_NAME) {
-            saveUserPostToDB(p);
-          }
-        } else if (p.remoteMediaUrl) {
-          p.mediaUrl = p.remoteMediaUrl;
-          if (!byId.has(p.id)) byId.set(p.id, p);
-        } else if (p.mediaUrl && !p.mediaUrl.startsWith('blob:')) {
-          if (!byId.has(p.id)) byId.set(p.id, p);
-        }
-      }
-    }
-
-    return Array.from(byId.values());
-  } catch (e) {
-    return [];
-  }
-}
-
 // ==================== STORIES BAR SCROLLING ====================
 let storiesDragState = {
   isDown: false,
@@ -1727,133 +1323,9 @@ function openFollowersModal(listType, username) {
   renderModal();
 }
 
-function openEditProfileModal() {
-  state.modal = { type: 'editProfile' };
-  renderModal();
-}
-
-function handleProfileAvatarInput(e) {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    const dataUrl = reader.result;
-    AVATARS.kaan = dataUrl;
-    USER_PROFILES['kaan.doc'].avatar = dataUrl;
-    localStorage.setItem('withoutai_kaan_avatar', dataUrl);
-    posts.forEach((p) => {
-      if (p.username === 'kaan.doc') p.avatar = dataUrl;
-    });
-    renderModal();
-    renderMain();
-  };
-  reader.readAsDataURL(file);
-}
-
-function saveProfileEdits() {
-  const nameEl = document.getElementById('edit-prof-name');
-  const locEl = document.getElementById('edit-prof-loc');
-  const bioEl = document.getElementById('edit-prof-bio');
-
-  if (nameEl && nameEl.value.trim()) {
-    USER_PROFILES['kaan.doc'].fullName = nameEl.value.trim();
-    localStorage.setItem('withoutai_kaan_name', nameEl.value.trim());
-  }
-  if (locEl && locEl.value.trim()) {
-    USER_PROFILES['kaan.doc'].location = { tr: locEl.value.trim(), en: locEl.value.trim() };
-    localStorage.setItem('withoutai_kaan_loc', locEl.value.trim());
-  }
-  if (bioEl && bioEl.value.trim()) {
-    USER_PROFILES['kaan.doc'].bio = { tr: bioEl.value.trim(), en: bioEl.value.trim() };
-    localStorage.setItem('withoutai_kaan_bio', bioEl.value.trim());
-  }
-
-  closeModal();
-  renderMain();
-  toast(state.lang === 'tr' ? 'Profil bilgilerin güncellendi!' : 'Profile updated!');
-}
-
-// ==================== EDIT UPLOADED POSTS (CAPTION, TAG, LOCATION, CAMERA, MEDIA) ====================
-function openEditPostModal(postId) {
-  const post = posts.find((p) => p.id === postId);
-  if (!post || post.username !== 'kaan.doc') return;
-
-  state.editPostDraft = {
-    postId: post.id,
-    caption: post.caption[state.lang] || '',
-    theme: post.theme || '#photography',
-    location: post.location[state.lang] || 'İstanbul',
-    camera: post.camera || 'C2PA Verified Media',
-    newMedia: null,
-  };
-  state.modal = { type: 'editPost', postId: post.id };
-  renderModal();
-}
-
-function syncEditPostInputs() {
-  if (!state.editPostDraft) return;
-  const capEl = document.getElementById('edit-post-caption');
-  const thEl = document.getElementById('edit-post-theme');
-  const locEl = document.getElementById('edit-post-location');
-  const camEl = document.getElementById('edit-post-camera');
-
-  if (capEl) state.editPostDraft.caption = capEl.value;
-  if (thEl) state.editPostDraft.theme = thEl.value;
-  if (locEl) state.editPostDraft.location = locEl.value;
-  if (camEl) state.editPostDraft.camera = camEl.value;
-}
-
-function handleEditPostMediaInput(e) {
-  const file = e.target.files && e.target.files[0];
-  if (!file || !state.editPostDraft) return;
-  syncEditPostInputs();
-  const mediaObj = createMediaObjectFromFile(file);
-  if (mediaObj.hasAiKeyword) {
-    toast(
-      state.lang === 'tr'
-        ? '⛔ Seçilen dosyada ≥%10 AI izi tespit edildiği için değiştirilemedi!'
-        : '⛔ Selected file has ≥10% AI trace and cannot be used!'
-    );
-    return;
-  }
-  state.editPostDraft.newMedia = mediaObj;
-  renderModal();
-}
-
-async function saveEditedPost() {
-  if (!state.editPostDraft) return;
-  syncEditPostInputs();
-
-  const post = posts.find((p) => p.id === state.editPostDraft.postId);
-  if (!post || post.username !== 'kaan.doc') return;
-
-  const newCap = state.editPostDraft.caption.trim() || post.caption[state.lang];
-  let newTheme = state.editPostDraft.theme.trim() || '#photography';
-  if (!newTheme.startsWith('#')) newTheme = '#' + newTheme;
-  const newLoc = state.editPostDraft.location.trim() || 'İstanbul';
-  const newCam = state.editPostDraft.camera.trim() || 'C2PA Verified Media';
-
-  post.caption = { tr: newCap, en: newCap };
-  post.theme = newTheme;
-  post.location = { tr: newLoc, en: newLoc };
-  post.camera = newCam;
-  post.isEdited = true;
-
-  if (state.editPostDraft.newMedia) {
-    post.blob = state.editPostDraft.newMedia.blob;
-    post.mediaType = state.editPostDraft.newMedia.mediaType;
-    post.mediaUrl = state.editPostDraft.newMedia.url;
-    post.remoteMediaUrl = null;
-  }
-
-  await saveUserPostToDB(post);
-
-  state.editPostDraft = null;
+function closeModal() {
   state.modal = null;
   renderModal();
-  renderMain();
-  toast(tr('feed.updatedToast'));
-  syncAllUserPostsToCloud();
 }
 
 // ==================== POST ACTIONS (LIKE, DOUBLE-CLICK HEART, SAVE, COMMENT) ====================
@@ -1938,285 +1410,6 @@ function addComment(postId, inputIdOverride) {
   }
 }
 
-// ONLY kaan.doc's own posts can be deleted!
-async function deletePost(postId) {
-  const idx = posts.findIndex((p) => p.id === postId);
-  if (idx === -1) return;
-  const target = posts[idx];
-
-  if (target.username !== 'kaan.doc') {
-    return;
-  }
-
-  if (target.mediaUrl && target.mediaUrl.startsWith('blob:')) {
-    try {
-      URL.revokeObjectURL(target.mediaUrl);
-    } catch (_) {}
-  }
-
-  posts.splice(idx, 1);
-  await deleteUserPostFromDB(postId);
-
-  if (state.modal && state.modal.postId === postId) {
-    state.modal = null;
-    renderModal();
-  }
-
-  const cardEl = document.getElementById(`post-card-${postId}`);
-  if (cardEl && state.page === 'home') {
-    cardEl.remove();
-  } else {
-    renderMain();
-  }
-
-  toast(tr('feed.deletedToast'));
-  syncAllUserPostsToCloud();
-}
-
-// ONLY kaan.doc's own stories can be deleted!
-function deleteStory(storyId) {
-  const idx = stories.findIndex((s) => s.id === storyId);
-  if (idx === -1) return;
-  const st = stories[idx];
-  if (st.user !== 'kaan.doc') {
-    return;
-  }
-  if (st.media && st.media.startsWith('blob:')) {
-    try {
-      URL.revokeObjectURL(st.media);
-    } catch (_) {}
-  }
-  stories.splice(idx, 1);
-  state.modal = null;
-  renderModal();
-  renderMain();
-  toast(state.lang === 'tr' ? 'Hikayen silindi.' : 'Your story was deleted.');
-}
-
-// ==================== MEDIA UPLOAD & <10% AI FILTER LOGIC ====================
-function createMediaObjectFromFile(file) {
-  if (!file) return null;
-  const isVideo =
-    file.type.startsWith('video/') ||
-    /\.(mp4|webm|mov|m4v|ogg|mkv|avi)$/i.test(file.name);
-  const mediaType = isVideo ? 'video' : 'image';
-  const sizeText = `${file.name} (${formatBytes(file.size)})`;
-  const url = URL.createObjectURL(file);
-
-  const lowerName = file.name.toLowerCase();
-  const hasAiKeyword = /(midjourney|dalle|dall-e|stable[-_ ]?diffusion|flux|sora|runway|comfyui|ai[-_ ]?gen)/i.test(lowerName);
-
-  return {
-    blob: file,
-    url,
-    mediaType,
-    name: file.name,
-    sizeText,
-    hasAiKeyword,
-  };
-}
-
-function openCreateModal() {
-  state.modal = { type: 'create' };
-  state.scanStatus = 'idle';
-  state.simMode = 'real';
-  state.blockedReport = null;
-  state.locationDraft = USER_PROFILES['kaan.doc'].location[state.lang] || 'İstanbul';
-  renderModal();
-}
-
-function closeModal() {
-  state.modal = null;
-  renderModal();
-}
-
-function setSimMode(mode) {
-  syncModalInputs();
-  state.simMode = mode;
-  state.scanStatus = 'idle';
-  state.blockedReport = null;
-  renderModal();
-}
-
-function removeSelectedMainMedia() {
-  syncModalInputs();
-  if (state.uploadedMainMedia && state.uploadedMainMedia.url.startsWith('blob:')) {
-    try {
-      URL.revokeObjectURL(state.uploadedMainMedia.url);
-    } catch (_) {}
-  }
-  state.uploadedMainMedia = null;
-  state.scanStatus = 'idle';
-  state.blockedReport = null;
-  renderModal();
-}
-
-function handleMainMediaInput(e) {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  syncModalInputs();
-  if (state.uploadedMainMedia && state.uploadedMainMedia.url.startsWith('blob:')) {
-    try {
-      URL.revokeObjectURL(state.uploadedMainMedia.url);
-    } catch (_) {}
-  }
-  const mediaObj = createMediaObjectFromFile(file);
-  state.uploadedMainMedia = mediaObj;
-  if (mediaObj.hasAiKeyword) {
-    state.simMode = 'ai_test';
-  }
-  state.scanStatus = 'idle';
-  state.blockedReport = null;
-  renderModal();
-}
-
-function handleDropMainMedia(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (!file) return;
-  syncModalInputs();
-  const mediaObj = createMediaObjectFromFile(file);
-  state.uploadedMainMedia = mediaObj;
-  if (mediaObj.hasAiKeyword) {
-    state.simMode = 'ai_test';
-  }
-  state.scanStatus = 'idle';
-  state.blockedReport = null;
-  renderModal();
-}
-
-function handleStoryUploadInput(e) {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  const mediaObj = createMediaObjectFromFile(file);
-  if (mediaObj.hasAiKeyword) {
-    toast(
-      state.lang === 'tr'
-        ? '⛔ Hikaye kaldırıldı: %10 ve üzeri AI oranı tespit edildi!'
-        : '⛔ Story removed: ≥10% AI probability detected!'
-    );
-    return;
-  }
-  const newStory = {
-    id: 's-' + Date.now(),
-    user: 'kaan.doc',
-    avatar: AVATARS.kaan,
-    mediaType: mediaObj.mediaType,
-    media: mediaObj.url,
-  };
-  stories.unshift(newStory);
-  state.modal = { type: 'story', storyId: newStory.id };
-  toast(state.lang === 'tr' ? 'Hikayen paylaşıldı! (%1 AI · Doğrulandı)' : 'Your story is live! (1% AI · Verified)');
-  renderMain();
-  renderModal();
-}
-
-function syncModalInputs() {
-  const capEl = document.getElementById('create-caption-input');
-  const thEl = document.getElementById('create-theme-select');
-  const locEl = document.getElementById('create-location-input');
-  if (capEl) state.captionDraft = capEl.value;
-  if (thEl) state.themeDraft = thEl.value;
-  if (locEl) state.locationDraft = locEl.value;
-}
-
-// Strict Platform Rule: AI Score >= 10% is AUTOMATICALLY REMOVED / BLOCKED!
-async function scanAndPublishPost() {
-  syncModalInputs();
-  if (!state.uploadedMainMedia) {
-    toast(
-      state.lang === 'tr'
-        ? 'Lütfen önce bir fotoğraf veya video seçin!'
-        : 'Please select a photo or video first!'
-    );
-    return;
-  }
-
-  state.scanStatus = 'scanning';
-  state.blockedReport = null;
-  renderModal();
-
-  setTimeout(async () => {
-    const mainMedia = state.uploadedMainMedia;
-    const isAiDetected = state.simMode === 'ai_test' || mainMedia.hasAiKeyword;
-    const scoreVal = isAiDetected ? 84 : 2;
-
-    // PLATFORM RULE: >= 10% AI IS AUTOMATICALLY REMOVED!
-    if (scoreVal >= 10) {
-      state.scanStatus = 'blocked';
-      state.blockedReport = {
-        score: scoreVal,
-        fileName: mainMedia.name,
-      };
-      renderModal();
-      toast(
-        state.lang === 'tr'
-          ? `⛔ İçerik kaldırıldı! Tespit edilen AI oranı (%${scoreVal}), %10 sınırının üzerinde.`
-          : `⛔ Content removed! Detected AI score (${scoreVal}%) exceeds the 10% limit.`
-      );
-      return;
-    }
-
-    // < 10% AI -> Approved & Published!
-    const captionText =
-      state.captionDraft.trim() ||
-      (state.lang === 'tr' ? 'Yeni paylaşım.' : 'New post.');
-    const locText = (state.locationDraft || '').trim() || 'İstanbul';
-
-    const newPost = {
-      id: 'p-' + Date.now(),
-      feedCategory: 'following',
-      username: 'kaan.doc',
-      fullName: USER_PROFILES['kaan.doc'].fullName,
-      avatar: AVATARS.kaan,
-      isFounding: true,
-      location: { tr: locText, en: locText },
-      timeAgo: { tr: 'ŞİMDİ', en: 'JUST NOW' },
-      timestamp: Date.now(),
-      theme: state.themeDraft || '#photography',
-      score: scoreVal,
-      badgeType: 'low',
-      badgeLabel: {
-        tr: `AI-filtered · %${scoreVal}`,
-        en: `AI-filtered · ${scoreVal}%`,
-      },
-      camera: 'C2PA Verified Media',
-      likes: 1,
-      liked: true,
-      saved: false,
-      blob: mainMedia.blob,
-      mediaType: mainMedia.mediaType,
-      mediaUrl: mainMedia.url,
-      caption: { tr: captionText, en: captionText },
-      comments: [],
-    };
-
-    posts.unshift(newPost);
-    await saveUserPostToDB(newPost);
-
-    state.uploadedMainMedia = null;
-    state.captionDraft = '';
-    state.scanStatus = 'idle';
-    state.blockedReport = null;
-    state.modal = null;
-    state.feedMode = 'chronological';
-    state.page = 'home';
-
-    renderModal();
-    renderNavigation();
-    renderMain();
-
-    toast(
-      state.lang === 'tr'
-        ? `✅ AI oranı %${scoreVal} (<%10) doğrulandı ve paylaşıldı!`
-        : `✅ AI score ${scoreVal}% (<10%) verified and shared!`
-    );
-
-    syncAllUserPostsToCloud();
-  }, 600);
-}
-
 // Render Media Element
 function renderPostMedia(post, isGridThumbnail = false) {
   if (post.mediaType === 'video') {
@@ -2254,18 +1447,6 @@ function renderPostCard(post) {
           <button class="ai-score-pill ${post.badgeType}" onclick="openReportModal('${post.id}')">
             🛡️ ${post.badgeLabel[state.lang]}
           </button>
-          ${
-            isMyPost
-              ? `
-              <button class="edit-post-btn" onclick="openEditPostModal('${post.id}')" title="${tr('feed.editBtn')}">
-                ✏️ ${tr('feed.editBtn')}
-              </button>
-              <button class="delete-post-btn" onclick="deletePost('${post.id}')" title="${tr('feed.deleteBtn')}">
-                🗑️ ${tr('feed.deleteBtn')}
-              </button>
-            `
-              : ''
-          }
         </div>
       </div>
 
@@ -2362,9 +1543,9 @@ function renderHomeView() {
               ${tr('feed.featured')}
             </button>
           </div>
-          <button class="feed-upload-quick-btn" onclick="openCreateModal()">
-            ${tr('feed.quickUpload')}
-          </button>
+          <span class="ai-score-pill low" style="cursor:default; white-space:nowrap;">
+            🛡️ ${state.lang === 'tr' ? '<%10 AI Filtresi' : '<10% AI Filter'}
+          </span>
         </div>
 
         <!-- Scrollable Stories Bar -->
@@ -2378,15 +1559,6 @@ function renderHomeView() {
             onmouseup="endStoriesDrag()"
             onmouseleave="endStoriesDrag()"
           >
-            <label class="story-item" title="${tr('feed.yourStory')}">
-              <input type="file" accept="image/*,video/*" style="display:none;" onchange="handleStoryUploadInput(event)" />
-              <div class="story-ring add-story-ring">
-                <img class="story-avatar" src="${AVATARS.kaan}" alt="Your Story" draggable="false" />
-                <span class="story-plus-badge">+</span>
-              </div>
-              <span class="story-label">${tr('feed.yourStory')}</span>
-            </label>
-
             ${stories
               .map(
                 (s) => `
@@ -2416,7 +1588,7 @@ function renderHomeView() {
               <div class="ig-post-sub">${tr('right.myRole')}</div>
             </div>
           </div>
-          <button class="follow-btn" onclick="openCreateModal()">${tr('right.newPostBtn')}</button>
+          <button class="follow-btn" onclick="openUserProfile('kaan.doc')">${tr('nav.profile')}</button>
         </div>
 
         <div class="right-box">
@@ -2757,14 +1929,7 @@ function renderProfileView() {
             </span>
             ${
               isMe
-                ? `
-              <button class="btn-primary" onclick="openCreateModal()">
-                ➕ ${isTr ? 'Yükle' : 'Upload'}
-              </button>
-              <button class="btn-outline" onclick="openEditProfileModal()">
-                ✏️ ${isTr ? 'Profili Düzenle' : 'Edit Profile'}
-              </button>
-            `
+                ? ''
                 : `
               <button class="profile-follow-btn ${profileData.isFollowedByMe ? 'following' : ''}" onclick="toggleFollowUser('${profileData.username}')">
                 ${profileData.isFollowedByMe ? '✓ ' + tr('right.following') : '+ ' + tr('right.follow')}
@@ -2846,206 +2011,13 @@ function renderModal() {
 
   const isTr = state.lang === 'tr';
 
-  // 1. Clean Photo/Video Upload Modal with <10% AI Threshold
-  if (state.modal.type === 'create') {
-    modalRoot.innerHTML = `
-      <div class="modal-overlay" onclick="closeModal()">
-        <div class="modal-card" onclick="event.stopPropagation()">
-          <div class="modal-top">
-            <span>➕ ${tr('createModal.title')}</span>
-            <button class="ig-icon-btn" style="font-size:1.1rem;" onclick="closeModal()">✕</button>
-          </div>
-          <div class="modal-body">
-            <p style="font-size:0.81rem; color:var(--text-muted); margin-bottom:0.8rem;">
-              ${tr('createModal.sub')}
-            </p>
-
-            ${
-              state.uploadedMainMedia
-                ? `
-              <div class="upload-preview-stage">
-                ${
-                  state.uploadedMainMedia.mediaType === 'video'
-                    ? `<video src="${state.uploadedMainMedia.url}" controls autoplay playsinline style="width:100%; max-height:280px; object-fit:contain;"></video>`
-                    : `<img src="${state.uploadedMainMedia.url}" alt="Preview" />`
-                }
-              </div>
-              <div class="file-meta-bar">
-                <span>${state.uploadedMainMedia.mediaType === 'video' ? '🎬 Video:' : '📸 Fotoğraf:'} ${state.uploadedMainMedia.sizeText}</span>
-                <button class="delete-post-btn" onclick="removeSelectedMainMedia()">${tr('createModal.removeMedia')}</button>
-              </div>
-            `
-                : `
-              <label
-                class="upload-dropzone"
-                style="display:block;"
-                ondragover="event.preventDefault(); this.classList.add('dragover');"
-                ondragleave="this.classList.remove('dragover');"
-                ondrop="handleDropMainMedia(event)"
-              >
-                <input type="file" accept="image/*,video/*" style="display:none;" onchange="handleMainMediaInput(event)" />
-                <div style="font-size:1.8rem; margin-bottom:0.35rem;">📸 🎬</div>
-                <div style="font-weight:700; font-size:0.92rem;">${tr('createModal.dropTitle')}</div>
-                <div style="font-size:0.78rem; color:var(--text-muted); margin-top:0.2rem;">${tr('createModal.dropSub')}</div>
-              </label>
-            `
-            }
-
-            <!-- AI Filter Simulation Mode Selector (<10% vs >=10% Auto-Removed) -->
-            <div class="ai-sim-box">
-              <div style="font-size:0.78rem; font-weight:800; color:var(--text-main);">
-                ${tr('createModal.simTitle')}
-              </div>
-              <div class="ai-sim-options">
-                <button
-                  type="button"
-                  class="ai-sim-pill ${state.simMode === 'real' ? 'active-real' : ''}"
-                  onclick="setSimMode('real')"
-                >
-                  ${tr('createModal.simReal')}
-                </button>
-                <button
-                  type="button"
-                  class="ai-sim-pill ${state.simMode === 'ai_test' ? 'active-ai' : ''}"
-                  onclick="setSimMode('ai_test')"
-                >
-                  ${tr('createModal.simAi')}
-                </button>
-              </div>
-            </div>
-
-            ${
-              state.scanStatus === 'blocked' && state.blockedReport
-                ? `
-              <div class="ai-blocked-card">
-                <div class="ai-blocked-title">
-                  ⛔ ${
-                    isTr
-                      ? `İÇERİK OTOMATİK KALDIRILDI (AI Oranı: %${state.blockedReport.score})`
-                      : `CONTENT AUTOMATICALLY REMOVED (AI Score: ${state.blockedReport.score}%)`
-                  }
-                </div>
-                <p style="font-size:0.8rem; line-height:1.45; margin-bottom:0.5rem;">
-                  ${
-                    isTr
-                      ? `WithoutAI güvenlik kuralları gereği <strong>%10 ve üzeri</strong> yapay zeka oranı tespit edilen içerikler akışa alınmaz ve otomatik olarak kaldırılır.`
-                      : `Under WithoutAI rules, content with an AI probability of <strong>10% or higher</strong> is automatically removed and blocked from the feed.`
-                  }
-                </p>
-                <div style="font-size:0.75rem; background:var(--bg-surface); padding:0.5rem 0.7rem; border-radius:8px; border:1px solid var(--border);">
-                  <div>• <strong>C2PA Kamera İmzası:</strong> ❌ ${isTr ? 'Doğrulanamadı (Sentetik Üretim İzi)' : 'Missing (Synthetic Generation Trace)'}</div>
-                  <div>• <strong>Difüzyon / Piksel Analizi:</strong> ⚠️ %${state.blockedReport.score} AI (${isTr ? 'Üst Sınır: <%10' : 'Max Allowed: <10%'})</div>
-                </div>
-              </div>
-            `
-                : ''
-            }
-
-            <div style="margin-bottom:0.75rem;">
-              <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.25rem;">${tr('createModal.captionLabel')}</label>
-              <textarea id="create-caption-input" style="width:100%; min-height:60px; padding:0.58rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;" placeholder="Açıklama yaz...">${state.captionDraft}</textarea>
-            </div>
-
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.65rem; margin-bottom:0.95rem;">
-              <div>
-                <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.25rem;">${tr('createModal.themeLabel')}</label>
-                <select id="create-theme-select" style="width:100%; padding:0.52rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main);">
-                  <option value="#photography" ${state.themeDraft === '#photography' ? 'selected' : ''}>#photography</option>
-                  <option value="#handmade" ${state.themeDraft === '#handmade' ? 'selected' : ''}>#handmade</option>
-                  <option value="#art" ${state.themeDraft === '#art' ? 'selected' : ''}>#art</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.25rem;">${tr('createModal.locationLabel')}</label>
-                <input id="create-location-input" type="text" value="${state.locationDraft}" style="width:100%; padding:0.5rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;" />
-              </div>
-            </div>
-
-            <button class="btn-primary" style="width:100%;" onclick="scanAndPublishPost()">
-              ${state.scanStatus === 'scanning' ? `⏳ ${tr('createModal.scanning')}` : tr('createModal.scanBtn')}
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  // 2. Edit Uploaded Post Modal (Caption, Tag, Location, Camera, Replace Media)
-  if (state.modal.type === 'editPost' && state.editPostDraft) {
-    const post = posts.find((p) => p.id === state.editPostDraft.postId);
-    if (!post) {
-      closeModal();
-      return;
-    }
-    const previewMediaUrl = state.editPostDraft.newMedia ? state.editPostDraft.newMedia.url : post.mediaUrl;
-    const previewMediaType = state.editPostDraft.newMedia ? state.editPostDraft.newMedia.mediaType : post.mediaType;
-
-    modalRoot.innerHTML = `
-      <div class="modal-overlay" onclick="closeModal()">
-        <div class="modal-card" style="max-width:500px;" onclick="event.stopPropagation()">
-          <div class="modal-top">
-            <span>✏️ ${tr('editPostModal.title')}</span>
-            <button class="ig-icon-btn" style="font-size:1.1rem;" onclick="closeModal()">✕</button>
-          </div>
-          <div class="modal-body">
-            <div class="upload-preview-stage" style="max-height:240px; margin-bottom:0.65rem;">
-              ${
-                previewMediaType === 'video'
-                  ? `<video src="${previewMediaUrl}" controls playsinline style="width:100%; max-height:240px; object-fit:contain;"></video>`
-                  : `<img src="${previewMediaUrl}" alt="Post preview" style="width:100%; max-height:240px; object-fit:cover;" />`
-              }
-            </div>
-
-            <label class="btn-outline" style="display:block; text-align:center; margin-bottom:0.9rem; cursor:pointer;">
-              ${tr('editPostModal.changeMedia')}
-              <input type="file" accept="image/*,video/*" style="display:none;" onchange="handleEditPostMediaInput(event)" />
-            </label>
-
-            <div style="margin-bottom:0.8rem;">
-              <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.25rem;">${tr('editPostModal.captionLabel')}</label>
-              <textarea id="edit-post-caption" style="width:100%; min-height:70px; padding:0.6rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;">${state.editPostDraft.caption}</textarea>
-            </div>
-
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.65rem; margin-bottom:0.8rem;">
-              <div>
-                <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.25rem;">${tr('editPostModal.themeLabel')}</label>
-                <input id="edit-post-theme" type="text" list="theme-suggestions" value="${state.editPostDraft.theme}" style="width:100%; padding:0.55rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;" />
-                <datalist id="theme-suggestions">
-                  <option value="#photography"></option>
-                  <option value="#handmade"></option>
-                  <option value="#art"></option>
-                </datalist>
-              </div>
-              <div>
-                <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.25rem;">${tr('editPostModal.locationLabel')}</label>
-                <input id="edit-post-location" type="text" value="${state.editPostDraft.location}" style="width:100%; padding:0.55rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;" />
-              </div>
-            </div>
-
-            <div style="margin-bottom:1.1rem;">
-              <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.25rem;">${tr('editPostModal.cameraLabel')}</label>
-              <input id="edit-post-camera" type="text" value="${state.editPostDraft.camera}" style="width:100%; padding:0.55rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;" />
-            </div>
-
-            <button class="btn-primary" style="width:100%;" onclick="saveEditedPost()">
-              ${tr('editPostModal.saveBtn')}
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  // 3. Post Detail & AI Badge Report Modal
+  // 1. Post Detail & AI Badge Report Modal (Read-Only)
   if (state.modal.type === 'report') {
     const post = posts.find((p) => p.id === state.modal.postId) || posts[0];
     if (!post) {
       closeModal();
       return;
     }
-    const isMyPost = post.username === 'kaan.doc';
 
     modalRoot.innerHTML = `
       <div class="modal-overlay" onclick="closeModal()">
@@ -3112,22 +2084,9 @@ function renderModal() {
             </div>
 
             <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-top:1.15rem; flex-wrap:wrap;">
-              ${
-                isMyPost
-                  ? `
-                  <div style="display:flex; gap:0.5rem;">
-                    <button class="edit-post-btn" style="padding:0.55rem 0.9rem; font-size:0.82rem;" onclick="openEditPostModal('${post.id}')">
-                      ${tr('reportModal.editPost')}
-                    </button>
-                    <button class="delete-post-btn" style="padding:0.55rem 0.9rem; font-size:0.82rem;" onclick="deletePost('${post.id}')">
-                      ${tr('reportModal.deletePost')}
-                    </button>
-                  </div>
-                `
-                  : `<button class="btn-outline" onclick="openUserProfile('${post.username}')">
-                      ${tr('reportModal.viewProfile')} (@${post.username})
-                    </button>`
-              }
+              <button class="btn-outline" onclick="openUserProfile('${post.username}')">
+                ${tr('reportModal.viewProfile')} (@${post.username})
+              </button>
               <button class="btn-primary" onclick="closeModal()">${tr('reportModal.close')}</button>
             </div>
           </div>
@@ -3137,51 +2096,7 @@ function renderModal() {
     return;
   }
 
-  // 5. Edit Profile Modal
-  if (state.modal.type === 'editProfile') {
-    const me = USER_PROFILES['kaan.doc'];
-    modalRoot.innerHTML = `
-      <div class="modal-overlay" onclick="closeModal()">
-        <div class="modal-card" style="max-width:460px;" onclick="event.stopPropagation()">
-          <div class="modal-top">
-            <span>✏️ ${isTr ? 'Profili Düzenle (kaan.doc)' : 'Edit Profile (kaan.doc)'}</span>
-            <button class="ig-icon-btn" style="font-size:1.1rem;" onclick="closeModal()">✕</button>
-          </div>
-          <div class="modal-body">
-            <div style="display:flex; align-items:center; gap:1rem; margin-bottom:1.1rem;">
-              <img class="profile-big-avatar" style="width:74px; height:74px;" src="${me.avatar}" alt="kaan.doc" />
-              <label class="btn-outline" style="cursor:pointer;">
-                📸 ${isTr ? 'Profil Fotoğrafını Değiştir' : 'Change Profile Photo'}
-                <input type="file" accept="image/*" style="display:none;" onchange="handleProfileAvatarInput(event)" />
-              </label>
-            </div>
-
-            <div style="margin-bottom:0.8rem;">
-              <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.3rem;">${isTr ? 'Ad Soyad' : 'Full Name'}</label>
-              <input id="edit-prof-name" type="text" value="${me.fullName}" style="width:100%; padding:0.6rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;" />
-            </div>
-
-            <div style="margin-bottom:0.8rem;">
-              <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.3rem;">${isTr ? 'Konum' : 'Location'}</label>
-              <input id="edit-prof-loc" type="text" value="${me.location[state.lang]}" style="width:100%; padding:0.6rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;" />
-            </div>
-
-            <div style="margin-bottom:1.1rem;">
-              <label style="font-size:0.8rem; font-weight:700; display:block; margin-bottom:0.3rem;">${isTr ? 'Biyografi' : 'Bio'}</label>
-              <textarea id="edit-prof-bio" style="width:100%; min-height:70px; padding:0.6rem; border-radius:8px; border:1px solid var(--border); background:var(--bg-body); color:var(--text-main); font-family:inherit;">${me.bio[state.lang]}</textarea>
-            </div>
-
-            <button class="btn-primary" style="width:100%;" onclick="saveProfileEdits()">
-              💾 ${isTr ? 'Değişiklikleri Kaydet' : 'Save Changes'}
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  // 6. Followers / Following List Modal
+  // 2. Followers / Following List Modal
   if (state.modal.type === 'followers') {
     const isFollowers = state.modal.listType === 'followers';
     const allCreators = Object.values(USER_PROFILES).filter((u) => u.username !== state.modal.username);
@@ -3222,14 +2137,13 @@ function renderModal() {
     return;
   }
 
-  // 7. Story Viewer Modal
+  // 3. Story Viewer Modal (Read-Only)
   if (state.modal.type === 'story') {
     const st = stories.find((s) => s.id === state.modal.storyId) || stories[0];
     if (!st) {
       closeModal();
       return;
     }
-    const isMyStory = st.user === 'kaan.doc';
 
     modalRoot.innerHTML = `
       <div class="modal-overlay" onclick="closeModal()">
@@ -3241,11 +2155,6 @@ function renderModal() {
               <span class="ai-score-pill low" style="font-size:0.65rem; padding:2px 6px;">&lt;10% AI</span>
             </div>
             <div style="display:flex; align-items:center; gap:0.5rem;">
-              ${
-                isMyStory
-                  ? `<button class="delete-post-btn" onclick="deleteStory('${st.id}')">🗑️ ${tr('feed.deleteBtn')}</button>`
-                  : ''
-              }
               <button class="ig-icon-btn" style="font-size:1.1rem;" onclick="closeModal()">✕</button>
             </div>
           </div>
@@ -3315,10 +2224,6 @@ function renderNavigation() {
             <span class="ig-nav-icon">👤</span>
             <span>${tr('nav.profile')}</span>
           </button>
-          <button class="ig-nav-item ig-nav-create" onclick="openCreateModal()">
-            <span class="ig-nav-icon">➕</span>
-            <span>${tr('nav.create')}</span>
-          </button>
         </nav>
       </div>
 
@@ -3353,8 +2258,9 @@ function renderNavigation() {
         <span class="nav-ico">🔍</span>
         <span>${tr('nav.explore')}</span>
       </button>
-      <button class="mobile-nav-btn create-pill" onclick="openCreateModal()">
-        <span class="nav-ico">➕</span>
+      <button class="mobile-nav-btn ${state.page === 'activity' ? 'active' : ''}" onclick="setPage('activity')">
+        <span class="nav-ico">❤️</span>
+        <span>${tr('nav.activity')}</span>
       </button>
       <button class="mobile-nav-btn ${state.page === 'messages' ? 'active' : ''}" onclick="setPage('messages')">
         <span class="nav-ico">💬</span>
@@ -3389,41 +2295,19 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.documentElement.setAttribute('data-theme', state.theme);
   document.documentElement.lang = state.lang;
 
-  // 1. Load local IndexedDB posts (across all current & legacy DB versions)
-  const localPosts = await loadUserPostsFromDB();
-  // 2. Load shared cloud posts from GitHub (including any orphaned files in uploads/)
-  const cloudPosts = await loadSharedPostsFromCloud();
+  // Read-only load of published shared posts
+  const cloudPosts = await loadSharedPostsReadOnly();
 
-  const deletedSet = getDeletedPostIds();
   const mergedMap = new Map();
-
   for (const cp of cloudPosts) {
-    if (!cp || !cp.id || deletedSet.has(cp.id)) continue;
+    if (!cp || !cp.id) continue;
     cp.avatar = AVATARS.kaan;
     mergedMap.set(cp.id, cp);
   }
-  for (const lp of localPosts) {
-    if (!lp || !lp.id || deletedSet.has(lp.id)) continue;
-    lp.avatar = AVATARS.kaan;
-    const existingCloud = mergedMap.get(lp.id);
-    if (existingCloud && existingCloud.remoteMediaUrl && !lp.remoteMediaUrl) {
-      lp.remoteMediaUrl = existingCloud.remoteMediaUrl;
-    }
-    mergedMap.set(lp.id, lp);
-  }
 
   const userPostList = Array.from(mergedMap.values()).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-  const remainingDefault = defaultPosts.filter((dp) => !mergedMap.has(dp.id) && !deletedSet.has(dp.id));
+  const remainingDefault = defaultPosts.filter((dp) => !mergedMap.has(dp.id));
 
   posts = [...userPostList, ...remainingDefault];
   renderAll();
-
-  // If this device has any local posts missing from cloudPosts or without remoteMediaUrl, sync them immediately!
-  const cloudIds = new Set(cloudPosts.map((cp) => cp.id));
-  const needsSync = localPosts.some(
-    (lp) => !cloudIds.has(lp.id) || (lp.blob instanceof Blob && !lp.remoteMediaUrl)
-  );
-  if (needsSync) {
-    syncAllUserPostsToCloud();
-  }
 });
